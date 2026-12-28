@@ -21,6 +21,9 @@
       --secondary: #2563eb;
       --secondary-hover: #1d4ed8;
       --danger: #dc2626;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-text: #92400e;
       --green-row: #92d050;
       --radius: 12px;
     }
@@ -101,9 +104,7 @@
       background: #f0fdf4;
     }
 
-    .dropzone input[type="file"] {
-      display: none;
-    }
+    .dropzone input[type="file"] { display: none; }
 
     .dropzone-icon {
       width: 56px;
@@ -259,7 +260,7 @@
     .settings-row {
       display: flex;
       flex-wrap: wrap;
-      gap: 16px;
+      gap: 18px;
       align-items: center;
       margin-top: 14px;
       padding-top: 14px;
@@ -273,6 +274,7 @@
       align-items: center;
       gap: 8px;
       color: var(--text);
+      cursor: pointer;
     }
 
     .settings-row input[type="text"] {
@@ -290,14 +292,14 @@
       border-radius: 8px;
       font-size: 13px;
       display: none;
+      white-space: pre-line;
     }
     .status.info { display: block; background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
     .status.success { display: block; background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
+    .status.warn { display: block; background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
     .status.error { display: block; background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
 
-    .preview-wrap {
-      margin-top: 10px;
-    }
+    .preview-wrap { margin-top: 10px; }
 
     .preview-stats {
       display: flex;
@@ -335,10 +337,16 @@
       z-index: 2;
     }
 
-    table.preview-table tr.row-object td,
+    table.preview-table tr.row-object td {
+      background: #92d050;
+      font-weight: 700;
+      font-size: 14px;
+    }
+
     table.preview-table tr.row-section td {
       background: #92d050;
       font-weight: 700;
+      font-size: 12px;
     }
 
     table.preview-table td.num {
@@ -389,7 +397,7 @@
       <h2>Важное предупреждение</h2>
       <p>
         Приложение автоматически формирует и объединяет спецификации на основе загруженных файлов Excel
-        (листы <b>«СО траншея»</b>, <b>«СО ГНБ»</b>, <b>«СО ГНП»</b> и готовые спецификации).
+        (листы <b>«СО»</b>, <b>«СО траншея»</b>, <b>«СО ГНБ»</b>, <b>«СО ГНП»</b> и готовые спецификации).
         Перед отправкой и использованием итогового файла <b>Спецификация_итог.xlsx</b> обязательно
         выполните ручную проверку позиций, количеств, единиц измерения и нумерации.
       </p>
@@ -422,24 +430,28 @@
 
     <section class="card">
       <div id="dropzone" class="dropzone">
-        <input id="fileInput" type="file" accept=".xlsx,.xlsm,.xls" multiple />
+        <input id="fileInput" type="file" accept=".xlsx,.xlsm" multiple />
         <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
           <polyline points="17 8 12 3 7 8"/>
           <line x1="12" y1="3" x2="12" y2="15"/>
         </svg>
         <div class="title">Перетащите файлы сюда или нажмите для выбора</div>
-        <div class="hint">Поддерживаются исходные шаблоны (.xlsm / .xlsx с листами СО) и готовые спецификации (.xlsx)</div>
+        <div class="hint">Поддерживаются только .xlsx и .xlsm (до 50 МБ на файл). При нескольких файлах нумерация идёт по порядку: 1.1…, 2.1…, 3.1…</div>
       </div>
 
       <div id="fileList" class="file-list"></div>
 
       <div class="settings-row">
         <label>
-          Префикс нумерации при формировании спецификации:
+          Префикс (для одного файла):
           <input id="prefixInput" type="text" value="1" />
         </label>
-        <span>→ результат: <b id="prefixPreview">1.1, 1.2, 1.3...</b></span>
+        <span>→ пример: <b id="prefixPreview">1.1, 1.2, 1.3...</b></span>
+        <label title="Если включено, при объединении позиции будут перенумерованы по порядку файлов (1.1…, 2.1…, 3.1…)">
+          <input id="renumberOnMerge" type="checkbox" checked />
+          Перенумеровать позиции при объединении (1.1…, 2.1…)
+        </label>
       </div>
 
       <div class="actions">
@@ -463,8 +475,9 @@
     /* =====================================================================
      * МОДУЛЬ 1: КОНСТАНТЫ И НАСТРОЙКИ ШАБЛОНА
      * ===================================================================== */
-    const TARGET_SO_SHEETS = ['СО траншея', 'СО ГНБ', 'СО ГНП'];
+    const TARGET_SO_SHEETS = ['СО траншея', 'СО ГНБ', 'СО ГНП', 'СО'];
     const OUTPUT_FILENAME = 'Спецификация_итог.xlsx';
+    const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 МБ
 
     const SPEC_HEADERS = [
       'Поз.',
@@ -484,11 +497,14 @@
     ];
 
     const COL_WIDTHS = [7, 46, 26, 12, 12, 12, 12, 12, 38, 20, 14, 14, 14, 22];
+    const NUMERIC_COLS = new Set([6, 7, 11, 12]); // Количество, Масса 1 ед., Коэф., Кол-во с Кпер.
+    const CENTER_COLS = new Set([0, 3, 4, 5, 6, 7, 10, 11, 12]);
 
     const state = {
-      files: [],       // [{ id, file, name, size }]
+      files: [],        // [{ id, file, name, size }]
       dragIndex: null,
-      lastRows: []     // [{ type: 'object'|'section'|'item', cells: [14] }]
+      isBusy: false,
+      lastRows: []      // [{ type: 'object'|'section'|'item', cells: [14], source: '' }]
     };
 
     /* =====================================================================
@@ -508,16 +524,29 @@
       box.textContent = '';
     }
 
+    function setBusy(busy) {
+      state.isBusy = busy;
+      const hasFiles = state.files.length > 0;
+      $('btnBuild').disabled = busy || !hasFiles;
+      $('btnMerge').disabled = busy || !hasFiles;
+      $('btnClear').disabled = busy || !hasFiles;
+      $('prefixInput').disabled = busy;
+      $('renumberOnMerge').disabled = busy;
+    }
+
     function parseNumber(val) {
       if (val === null || val === undefined || val === '') return NaN;
-      if (typeof val === 'number') return val;
+      if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
       const cleaned = String(val).replace(/\s+/g, '').replace(',', '.');
+      if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return NaN;
       const num = parseFloat(cleaned);
       return Number.isFinite(num) ? num : NaN;
     }
 
-    function isEmptyCell(val) {
-      return val === null || val === undefined || String(val).trim() === '';
+    function isEmptyOrDash(val) {
+      if (val === null || val === undefined) return true;
+      const s = String(val).trim();
+      return s === '' || s === '-' || s === '–' || s === '—';
     }
 
     function normText(val) {
@@ -549,48 +578,102 @@
     }
 
     /* =====================================================================
-     * МОДУЛЬ 3: ПАРСИНГ ИСХОДНЫХ ЛИСТОВ «СО» (СФОРМИРОВАТЬ СПЕЦИФИКАЦИЮ)
+     * МОДУЛЬ 3: НАДЁЖНЫЙ ПОИСК ШАПКИ И КАРТИРОВАНИЕ СТОЛБЦОВ ПО ЗАГОЛОВКАМ
+     * ===================================================================== */
+    function detectHeaderAndColumns(rawRows) {
+      const limit = Math.min(rawRows.length, 30);
+      for (let i = 0; i < limit; i++) {
+        const row = rawRows[i] || [];
+        const normRow = row.map(c => normText(c).toLowerCase());
+
+        const idxName = normRow.findIndex(h => h.includes('наименован') && !h.includes('кода заказа'));
+        const idxQty = normRow.findIndex(h => h.includes('количеств') && !h.includes('кпер'));
+        const idxMdm = normRow.findIndex(h => h.includes('мдм') || h.includes('код продукции'));
+        const idxUnit = normRow.findIndex(h => h.includes('ед.') && h.includes('измерен') && !h.includes('фгис'));
+
+        const matchedCount = [idxName, idxQty, idxMdm, idxUnit].filter(x => x !== -1).length;
+        if (idxName !== -1 && idxQty !== -1 && matchedCount >= 3) {
+          const map = new Array(14).fill(-1);
+          map[0] = normRow.findIndex(h => h.startsWith('поз'));
+          map[1] = idxName;
+          map[2] = normRow.findIndex(h => h.includes('тип') || h.includes('марка'));
+          map[3] = idxMdm;
+          map[4] = normRow.findIndex(h => h.includes('поставщик'));
+          map[5] = idxUnit;
+          map[6] = idxQty;
+          map[7] = normRow.findIndex(h => h.includes('масса'));
+          map[8] = normRow.findIndex(h => h.includes('наименование кода заказа'));
+          map[9] = normRow.findIndex(h => h.includes('код ресурса') || (h.includes('фгис') && h.includes('код')));
+          map[10] = normRow.findIndex(h => h.includes('измерен') && h.includes('фгис'));
+          map[11] = normRow.findIndex(h => h.includes('коэф') || h.includes('перевода'));
+          map[12] = normRow.findIndex(h => h.includes('кпер'));
+          map[13] = normRow.findIndex(h => h.includes('примечан'));
+          return { headerIdx: i, colMap: map };
+        }
+      }
+      return null;
+    }
+
+    function isColumnNumberRow(row, colMap) {
+      const nameVal = colMap[1] !== -1 ? normText(row[colMap[1]]) : '';
+      const markVal = colMap[2] !== -1 ? normText(row[colMap[2]]) : '';
+      const unitVal = colMap[5] !== -1 ? normText(row[colMap[5]]) : '';
+      const qtyVal  = colMap[6] !== -1 ? normText(row[colMap[6]]) : '';
+
+      // Классическая строка нумерации граф шаблона: Наименование=2, Тип=3, Ед.изм.=6, Кол-во=7
+      if (nameVal === '2' && markVal === '3' && (unitVal === '6' || qtyVal === '7')) {
+        return true;
+      }
+
+      if (unitVal !== '' && !/^\d{1,2}$/.test(unitVal)) return false;
+      const nonEmpty = row.map(normText).filter(v => v !== '');
+      if (nonEmpty.length < 4) return false;
+      return nonEmpty.every(v => /^\d{1,2}$/.test(v));
+    }
+
+    function extractMappedCells(row, colMap) {
+      return colMap.map(colIdx => (colIdx !== -1 && row[colIdx] !== undefined ? row[colIdx] : ''));
+    }
+
+    function isObjectTitle(text) {
+      return /строительств|mdm\d|реконструкц|пс\s+\S|тп-\d|рп-\d|кл-\d|вл-\d/i.test(text);
+    }
+
+    function isHeaderRowLike(cells) {
+      const name = normText(cells[1]);
+      if (!name) return false;
+      const markEmpty = isEmptyOrDash(cells[2]);
+      const mdmEmpty = isEmptyOrDash(cells[3]);
+      const unitEmpty = isEmptyOrDash(cells[5]);
+      const qtyNum = parseNumber(cells[6]);
+      const qtyEmptyOrZero = isEmptyOrDash(cells[6]) || (!isNaN(qtyNum) && qtyNum === 0);
+      return markEmpty && mdmEmpty && unitEmpty && qtyEmptyOrZero;
+    }
+
+    /* =====================================================================
+     * МОДУЛЬ 4: ЧТЕНИЕ КНИГ EXCEL И ПАРСИНГ ЛИСТОВ
      * ===================================================================== */
     async function readWorkbook(file) {
       const buf = await file.arrayBuffer();
       return XLSX.read(buf, { type: 'array', cellText: true, cellDates: false });
     }
 
-    function findHeaderRowIndex(rows, matchFn) {
-      const limit = Math.min(rows.length, 25);
-      for (let i = 0; i < limit; i++) {
-        const row = rows[i] || [];
-        if (matchFn(row)) return i;
-      }
-      return -1;
-    }
-
-    function parseSOSheet(ws) {
+    function parseSOSheet(ws, sourceLabel) {
       const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
-      if (!raw.length) return [];
+      if (!raw.length) return { rows: [], foundItems: 0, excludedZeroOrEmpty: 0, foundHeader: false };
 
-      let headerIdx = findHeaderRowIndex(raw, (row) => {
-        const joined = row.map(c => normText(c).toLowerCase()).join('|');
-        return joined.includes('наименован') && joined.includes('количеств');
-      });
-      if (headerIdx === -1) return [];
+      const detected = detectHeaderAndColumns(raw);
+      if (!detected) return { rows: [], foundItems: 0, excludedZeroOrEmpty: 0, foundHeader: false };
 
-      const headerRow = raw[headerIdx].map(c => normText(c).toLowerCase());
-      let posCol = headerRow.findIndex(h => h.startsWith('поз'));
-      if (posCol === -1) posCol = 2;
-
+      const { headerIdx, colMap } = detected;
       let startIdx = headerIdx + 1;
-      if (startIdx < raw.length) {
-        const r = raw[startIdx] || [];
-        const maybeNums = r.slice(posCol, posCol + 5).every(v => /^\d+$/.test(normText(v)) || isEmptyCell(v));
-        const hasText = normText(r[posCol + 1] || '');
-        if (maybeNums && (!hasText || /^\d+$/.test(hasText))) {
-          startIdx++;
-        }
+      if (startIdx < raw.length && isColumnNumberRow(raw[startIdx] || [], colMap)) {
+        startIdx++;
       }
 
       const blocks = [];
       let currentBlock = null;
+      let excludedZeroOrEmpty = 0;
 
       const ensureBlock = (type, title) => {
         const b = { type, title, items: [] };
@@ -601,39 +684,35 @@
 
       for (let i = startIdx; i < raw.length; i++) {
         const row = raw[i] || [];
-        const cells = [];
-        for (let c = 0; c < 14; c++) {
-          cells.push(row[posCol + c] !== undefined ? row[posCol + c] : '');
-        }
+        if (isColumnNumberRow(row, colMap)) continue;
+        const cells = extractMappedCells(row, colMap);
 
         const name = normText(cells[1]);
-        const mark = normText(cells[2]);
-        const mdm = normText(cells[3]);
-        const unit = normText(cells[5]);
-        const qtyRaw = cells[6];
-        const qty = parseNumber(qtyRaw);
-
-        const hasAny = cells.slice(1).some(v => !isEmptyCell(v));
+        const hasAny = cells.slice(1).some(v => !isEmptyOrDash(v));
         if (!hasAny) continue;
 
-        if (!name && !mark && !mdm && !unit && (isNaN(qty) || qty === 0)) continue;
-
-        const isHeaderLike = name && !mark && !mdm && !unit && (isEmptyCell(qtyRaw) || isNaN(qty) || qty === 0);
-        if (isHeaderLike) {
-          const isObject = /строительств|mdm|объект|реконструкц/i.test(name);
-          ensureBlock(isObject ? 'object' : 'section', cells[1]);
+        if (isHeaderRowLike(cells)) {
+          ensureBlock(isObjectTitle(name) ? 'object' : 'section', cells[1]);
           continue;
         }
 
-        if (isNaN(qty) || qty <= 0) continue;
-
-        if (!currentBlock) {
-          ensureBlock('section', 'Позиции');
+        const qty = parseNumber(cells[6]);
+        if (isNaN(qty) || qty <= 0) {
+          excludedZeroOrEmpty++;
+          continue;
         }
+
+        NUMERIC_COLS.forEach(c => {
+          const n = parseNumber(cells[c]);
+          if (!isNaN(n)) cells[c] = n;
+        });
+
+        if (!currentBlock) ensureBlock('section', 'Позиции');
         currentBlock.items.push(cells);
       }
 
       const result = [];
+      let foundItems = 0;
       for (let i = 0; i < blocks.length; i++) {
         const b = blocks[i];
         if (b.type === 'object') {
@@ -643,198 +722,307 @@
             if (blocks[j].items.length > 0) { hasItemsAfter = true; break; }
           }
           if (hasItemsAfter) {
-            result.push({ type: 'object', cells: ['', b.title, '', '', '', '', '', '', '', '', '', '', '', ''] });
+            result.push({ type: 'object', cells: ['', b.title, '', '', '', '', '', '', '', '', '', '', '', ''], source: sourceLabel });
           }
         } else if (b.items.length > 0) {
-          result.push({ type: 'section', cells: ['', b.title, '', '', '', '', '', '', '', '', '', '', '', ''] });
+          result.push({ type: 'section', cells: ['', b.title, '', '', '', '', '', '', '', '', '', '', '', ''], source: sourceLabel });
           for (const itemCells of b.items) {
-            result.push({ type: 'item', cells: itemCells });
+            foundItems++;
+            result.push({ type: 'item', cells: itemCells, source: sourceLabel });
           }
         }
       }
 
-      return result;
+      return { rows: result, foundItems, excludedZeroOrEmpty, foundHeader: true };
     }
 
-    function buildRowsFromTemplateWorkbook(wb, prefix) {
-      const soSheets = getTargetSOSheets(wb);
-      const rows = [];
-      for (const sheetName of soSheets) {
-        rows.push(...parseSOSheet(wb.Sheets[sheetName]));
+    function parseReadySpecSheet(ws, sourceLabel) {
+      const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+      if (!raw.length) return { rows: [], foundItems: 0, excludedZeroOrEmpty: 0, foundHeader: false };
+
+      const detected = detectHeaderAndColumns(raw);
+      if (!detected) return { rows: [], foundItems: 0, excludedZeroOrEmpty: 0, foundHeader: false };
+
+      const { headerIdx, colMap } = detected;
+      let startIdx = headerIdx + 1;
+      if (startIdx < raw.length && isColumnNumberRow(raw[startIdx] || [], colMap)) {
+        startIdx++;
       }
-      let itemCounter = 0;
+
+      const rows = [];
+      let foundItems = 0;
+      let excludedZeroOrEmpty = 0;
+
+      for (let i = startIdx; i < raw.length; i++) {
+        const r = raw[i] || [];
+        if (isColumnNumberRow(r, colMap)) continue;
+        const cells = extractMappedCells(r, colMap);
+
+        if (cells.every(v => isEmptyOrDash(v))) continue;
+
+        const pos = normText(cells[0]);
+        const name = normText(cells[1]);
+
+        if (isEmptyOrDash(pos) && isHeaderRowLike(cells)) {
+          rows.push({
+            type: isObjectTitle(name) ? 'object' : 'section',
+            cells: ['', cells[1], '', '', '', '', '', '', '', '', '', '', '', ''],
+            source: sourceLabel
+          });
+          continue;
+        }
+
+        const qty = parseNumber(cells[6]);
+        if (isNaN(qty) || qty <= 0) {
+          excludedZeroOrEmpty++;
+          continue;
+        }
+
+        NUMERIC_COLS.forEach(c => {
+          const n = parseNumber(cells[c]);
+          if (!isNaN(n)) cells[c] = n;
+        });
+
+        foundItems++;
+        rows.push({ type: 'item', cells, source: sourceLabel });
+      }
+
+      return { rows, foundItems, excludedZeroOrEmpty, foundHeader: true };
+    }
+
+    function applyNumbering(rows, prefix) {
+      let counter = 0;
       for (const row of rows) {
         if (row.type === 'item') {
-          itemCounter++;
-          row.cells[0] = `${prefix}.${itemCounter}`;
+          counter++;
+          row.cells[0] = `${prefix}.${counter}`;
         }
       }
-      return { rows, sheetsCount: soSheets.length, itemsCount: itemCounter };
+      return counter;
     }
 
+    function findDuplicateNumbers(rows) {
+      const seen = new Map();
+      const duplicates = [];
+      for (const row of rows) {
+        if (row.type !== 'item') continue;
+        const pos = normText(row.cells[0]);
+        if (!pos) continue;
+        if (seen.has(pos)) {
+          duplicates.push({ pos, sources: [seen.get(pos), row.source] });
+        } else {
+          seen.set(pos, row.source);
+        }
+      }
+      return duplicates;
+    }
+
+    /* =====================================================================
+     * МОДУЛЬ 5: ОБРАБОТЧИКИ КНОПОК (НУМЕРАЦИЯ ПО ПОРЯДКУ ФАЙЛОВ 1.1, 2.1...)
+     * ===================================================================== */
     async function handleBuildSpecification() {
-      if (!state.files.length) return;
+      if (state.isBusy || !state.files.length) return;
       if (typeof XLSX === 'undefined') {
         showStatus('Не загружена библиотека SheetJS. Проверьте подключение к интернету.', 'error');
         return;
       }
 
-      const prefix = normText($('prefixInput').value) || '1';
+      setBusy(true);
+      const singleFilePrefix = normText($('prefixInput').value) || '1';
+      const isMultipleFiles = state.files.length > 1;
       showStatus('Обрабатываю файлы и листы СО…', 'info');
 
       try {
         const allRows = [];
         let foundSheetsCount = 0;
+        let totalItems = 0;
+        let totalExcluded = 0;
+        const warnings = [];
 
-        for (const fObj of state.files) {
-          const wb = await readWorkbook(fObj.file);
-          const soSheets = getTargetSOSheets(wb);
-          for (const sheetName of soSheets) {
-            foundSheetsCount++;
-            const parsed = parseSOSheet(wb.Sheets[sheetName]);
-            allRows.push(...parsed);
+        for (let fileIdx = 0; fileIdx < state.files.length; fileIdx++) {
+          const fObj = state.files[fileIdx];
+          let wb;
+          try {
+            wb = await readWorkbook(fObj.file);
+          } catch (e) {
+            throw new Error(`Файл «${fObj.name}» не удалось прочитать: ${e.message || e}`);
           }
+
+          const soSheets = getTargetSOSheets(wb);
+          if (soSheets.length === 0) {
+            warnings.push(`В файле «${fObj.name}» не найдены листы «СО», «СО траншея», «СО ГНБ» или «СО ГНП».`);
+            continue;
+          }
+
+          const fileRows = [];
+          for (const sheetName of soSheets) {
+            const parsed = parseSOSheet(wb.Sheets[sheetName], `${fObj.name} [${sheetName}]`);
+            if (!parsed.foundHeader) {
+              warnings.push(`На листе «${sheetName}» файла «${fObj.name}» не распознана шапка таблицы.`);
+              continue;
+            }
+            foundSheetsCount++;
+            totalExcluded += parsed.excludedZeroOrEmpty;
+            fileRows.push(...parsed.rows);
+          }
+
+          const filePrefix = isMultipleFiles ? String(fileIdx + 1) : singleFilePrefix;
+          totalItems += applyNumbering(fileRows, filePrefix);
+          allRows.push(...fileRows);
         }
 
         if (foundSheetsCount === 0) {
-          showStatus('В загруженных файлах не найдены листы «СО траншея», «СО ГНБ» или «СО ГНП».', 'error');
+          showStatus('Не найдено ни одного подходящего листа СО.\n' + warnings.join('\n'), 'error');
           return;
-        }
-
-        let itemCounter = 0;
-        for (const row of allRows) {
-          if (row.type === 'item') {
-            itemCounter++;
-            row.cells[0] = `${prefix}.${itemCounter}`;
-          }
         }
 
         state.lastRows = allRows;
         renderPreview(allRows, {
-          mode: 'Формирование спецификации',
+          mode: isMultipleFiles
+            ? 'Формирование по порядку файлов (1.1…, 2.1…)'
+            : `Формирование спецификации (${singleFilePrefix}.1…)`,
           filesCount: state.files.length,
           sheetsCount: foundSheetsCount,
-          itemsCount: itemCounter
+          itemsCount: totalItems,
+          excludedCount: totalExcluded
         });
 
         await exportStyledXlsx(allRows, OUTPUT_FILENAME);
-        showStatus(`Готово! Сформировано позиций: ${itemCounter}. Файл «${OUTPUT_FILENAME}» скачан.`, 'success');
+
+        let msg = `Готово! Сформировано позиций: ${totalItems} (исключено пустых/нулевых: ${totalExcluded}). Файл «${OUTPUT_FILENAME}» скачан.`;
+        if (warnings.length) {
+          msg += `\nПредупреждения:\n- ${warnings.join('\n- ')}`;
+          showStatus(msg, 'warn');
+        } else {
+          showStatus(msg, 'success');
+        }
       } catch (err) {
         console.error(err);
-        showStatus(`Ошибка при обработке: ${err.message || err}`, 'error');
+        showStatus(`Ошибка: ${err.message || err}`, 'error');
+      } finally {
+        setBusy(false);
       }
-    }
-
-    /* =====================================================================
-     * МОДУЛЬ 4: ОБЪЕДИНЕНИЕ СПЕЦИФИКАЦИЙ (С АВТОФОРМИРОВАНИЕМ ИЗ ШАБЛОНОВ)
-     * ===================================================================== */
-    function parseReadySpecSheet(ws) {
-      const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
-      if (!raw.length) return [];
-
-      let headerIdx = findHeaderRowIndex(raw, (row) => {
-        const joined = row.map(c => normText(c).toLowerCase()).join('|');
-        return joined.includes('поз') && joined.includes('наименован');
-      });
-      if (headerIdx === -1) headerIdx = 0;
-
-      const headerRow = (raw[headerIdx] || []).map(c => normText(c).toLowerCase());
-      let posCol = headerRow.findIndex(h => h.startsWith('поз'));
-      if (posCol === -1) posCol = 0;
-
-      const rows = [];
-      for (let i = headerIdx + 1; i < raw.length; i++) {
-        const r = raw[i] || [];
-        const cells = [];
-        for (let c = 0; c < 14; c++) {
-          cells.push(r[posCol + c] !== undefined ? r[posCol + c] : '');
-        }
-
-        if (cells.every(v => isEmptyCell(v))) continue;
-
-        const pos = normText(cells[0]);
-        const name = normText(cells[1]);
-        const mdm = normText(cells[3]);
-        const qtyRaw = cells[6];
-
-        if (!pos && !mdm && isEmptyCell(qtyRaw) && name) {
-          const isObject = /строительств|mdm|объект|реконструкц/i.test(name);
-          rows.push({ type: isObject ? 'object' : 'section', cells });
-        } else {
-          rows.push({ type: 'item', cells });
-        }
-      }
-      return rows;
     }
 
     async function handleMergeSpecifications() {
-      if (!state.files.length) return;
+      if (state.isBusy || !state.files.length) return;
       if (typeof XLSX === 'undefined') {
         showStatus('Не загружена библиотека SheetJS. Проверьте подключение к интернету.', 'error');
         return;
       }
 
-      showStatus('Анализирую и объединяю файлы (шаблоны СО предварительно формируются)…', 'info');
+      setBusy(true);
+      const shouldRenumber = $('renumberOnMerge').checked;
+      const singleFilePrefix = normText($('prefixInput').value) || '1';
+      const isMultipleFiles = state.files.length > 1;
+      showStatus('Анализирую и объединяю файлы…', 'info');
 
       try {
         const merged = [];
-        let itemsCount = 0;
         let sheetsCount = 0;
         let templatesBuilt = 0;
-        let autoPrefixCounter = 1;
+        let totalExcluded = 0;
+        let totalItems = 0;
+        const warnings = [];
 
-        for (const fObj of state.files) {
-          const wb = await readWorkbook(fObj.file);
+        for (let fileIdx = 0; fileIdx < state.files.length; fileIdx++) {
+          const fObj = state.files[fileIdx];
+          let wb;
+          try {
+            wb = await readWorkbook(fObj.file);
+          } catch (e) {
+            throw new Error(`Файл «${fObj.name}» не удалось прочитать: ${e.message || e}`);
+          }
+
+          const fileRows = [];
           const soSheets = getTargetSOSheets(wb);
 
           if (soSheets.length > 0) {
-            // Это исходный шаблон: сначала формируем спецификацию, затем добавляем в общий итог
-            const built = buildRowsFromTemplateWorkbook(wb, String(autoPrefixCounter));
-            autoPrefixCounter++;
-            templatesBuilt++;
-            sheetsCount += built.sheetsCount;
-            itemsCount += built.itemsCount;
-            merged.push(...built.rows);
+            // Исходный шаблон СО
+            for (const sheetName of soSheets) {
+              const parsed = parseSOSheet(wb.Sheets[sheetName], `${fObj.name} [${sheetName}]`);
+              if (!parsed.foundHeader) {
+                warnings.push(`На листе «${sheetName}» файла «${fObj.name}» не распознана шапка таблицы.`);
+                continue;
+              }
+              sheetsCount++;
+              totalExcluded += parsed.excludedZeroOrEmpty;
+              fileRows.push(...parsed.rows);
+            }
+            if (fileRows.length) templatesBuilt++;
           } else {
-            // Это готовая спецификация: сохраняем исходную нумерацию
-            const firstSheetName = wb.SheetNames[0];
-            const parsed = parseReadySpecSheet(wb.Sheets[firstSheetName]);
-            sheetsCount++;
-            for (const row of parsed) {
-              if (row.type === 'item') itemsCount++;
-              merged.push(row);
+            // Готовая спецификация: читаем ВСЕ подходящие листы
+            let matchedInFile = 0;
+            for (const sheetName of wb.SheetNames) {
+              const parsed = parseReadySpecSheet(wb.Sheets[sheetName], `${fObj.name} [${sheetName}]`);
+              if (!parsed.foundHeader) continue;
+              matchedInFile++;
+              sheetsCount++;
+              totalExcluded += parsed.excludedZeroOrEmpty;
+              fileRows.push(...parsed.rows);
+            }
+            if (matchedInFile === 0) {
+              warnings.push(`В файле «${fObj.name}» не найдено ни одного листа с шапкой спецификации.`);
             }
           }
+
+          if (!fileRows.length) continue;
+
+          if (shouldRenumber || soSheets.length > 0) {
+            const filePrefix = isMultipleFiles ? String(fileIdx + 1) : singleFilePrefix;
+            totalItems += applyNumbering(fileRows, filePrefix);
+          } else {
+            totalItems += fileRows.filter(r => r.type === 'item').length;
+          }
+
+          merged.push(...fileRows);
         }
 
         if (!merged.length) {
-          showStatus('Не удалось найти данные для объединения.', 'error');
+          showStatus('Не удалось найти данные для объединения.\n' + warnings.join('\n'), 'error');
           return;
+        }
+
+        if (!shouldRenumber) {
+          const duplicates = findDuplicateNumbers(merged);
+          if (duplicates.length > 0) {
+            const sample = duplicates.slice(0, 5).map(d => d.pos).join(', ');
+            warnings.push(
+              `Обнаружены повторяющиеся номера позиций (${duplicates.length} шт., напр.: ${sample}). Включите «Перенумеровать позиции при объединении» для нумерации по порядку файлов.`
+            );
+          }
         }
 
         state.lastRows = merged;
         renderPreview(merged, {
-          mode: templatesBuilt > 0
-            ? `Умное объединение (сформировано из шаблонов: ${templatesBuilt})`
-            : 'Объединение спецификаций',
+          mode: shouldRenumber
+            ? 'Объединение + нумерация по файлам (1.1…, 2.1…)'
+            : (templatesBuilt > 0 ? `Умное объединение (шаблонов СО: ${templatesBuilt})` : 'Объединение спецификаций'),
           filesCount: state.files.length,
           sheetsCount,
-          itemsCount
+          itemsCount: totalItems,
+          excludedCount: totalExcluded
         });
 
         await exportStyledXlsx(merged, OUTPUT_FILENAME);
-        showStatus(
-          `Готово! Объединено файлов: ${state.files.length} (из них шаблонов СО: ${templatesBuilt}), позиций: ${itemsCount}. Файл «${OUTPUT_FILENAME}» скачан.`,
-          'success'
-        );
+
+        let msg = `Готово! Объединено файлов: ${state.files.length}, листов: ${sheetsCount}, позиций: ${totalItems} (исключено пустых/нулевых: ${totalExcluded}). Файл «${OUTPUT_FILENAME}» скачан.`;
+        if (warnings.length) {
+          msg += `\nПредупреждения:\n- ${warnings.join('\n- ')}`;
+          showStatus(msg, 'warn');
+        } else {
+          showStatus(msg, 'success');
+        }
       } catch (err) {
         console.error(err);
-        showStatus(`Ошибка при объединении: ${err.message || err}`, 'error');
+        showStatus(`Ошибка: ${err.message || err}`, 'error');
+      } finally {
+        setBusy(false);
       }
     }
 
     /* =====================================================================
-     * МОДУЛЬ 5: ЭКСПОРТ В СТИЛИЗОВАННЫЙ .XLSX ЧЕРЕЗ JSZIP (OOXML)
+     * МОДУЛЬ 6: ЭКСПОРТ В СТИЛИЗОВАННЫЙ .XLSX ЧЕРЕЗ JSZIP С ПРОВЕРКОЙ
      * ===================================================================== */
     function colLetter(idx) {
       let n = idx + 1;
@@ -849,14 +1037,7 @@
 
     async function exportStyledXlsx(rows, filename) {
       if (typeof JSZip === 'undefined') {
-        const aoa = [SPEC_HEADERS, ...rows.map(r => r.cells)];
-        const ws = XLSX.utils.aoa_to_sheet(aoa);
-        ws['!cols'] = COL_WIDTHS.map(wch => ({ wch }));
-        ws['!autofilter'] = { ref: `A1:N${aoa.length}` };
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'Лист1');
-        XLSX.writeFile(wb, filename);
-        return;
+        throw new Error('Не загружена библиотека JSZip. Экспорт со стилями невозможен — проверьте интернет и обновите страницу.');
       }
 
       const zip = new JSZip();
@@ -890,11 +1071,15 @@
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`);
 
+      // Шрифты: 0=обычный 10pt, 1=жирный 10pt, 2=жирный 12pt (для строки объекта — на 2pt больше)
+      // Стили cellXfs: 0=default, 1=header(green,10pt bold,center), 2=section(green,10pt bold,left),
+      // 3=text(10pt,left), 4=text/number(10pt,center,General), 5=object(green,12pt bold,left)
       zip.file('xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="2">
+  <fonts count="3">
     <font><sz val="10"/><color rgb="FF000000"/><name val="Calibri"/></font>
     <font><b/><sz val="10"/><color rgb="FF000000"/><name val="Calibri"/></font>
+    <font><b/><sz val="12"/><color rgb="FF000000"/><name val="Calibri"/></font>
   </fonts>
   <fills count="3">
     <fill><patternFill patternType="none"/></fill>
@@ -914,7 +1099,7 @@
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="5">
+  <cellXfs count="6">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
       <alignment horizontal="center" vertical="center" wrapText="1"/>
@@ -927,6 +1112,9 @@
     </xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">
       <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
     </xf>
   </cellXfs>
 </styleSheet>`);
@@ -952,12 +1140,17 @@
 
       rows.forEach((row, idx) => {
         const rNum = idx + 2;
-        if (row.type === 'object' || row.type === 'section') {
+        if (row.type === 'object') {
+          const cellsXml = row.cells.map((val, c) => buildCell(c, rNum, val, 5)).join('');
+          rowsXml.push(`<row r="${rNum}" ht="28" customHeight="1">${cellsXml}</row>`);
+        } else if (row.type === 'section') {
           const cellsXml = row.cells.map((val, c) => buildCell(c, rNum, val, 2)).join('');
           rowsXml.push(`<row r="${rNum}">${cellsXml}</row>`);
         } else {
-          const centerCols = new Set([0, 3, 4, 5, 6, 7, 10, 11, 12]);
-          const cellsXml = row.cells.map((val, c) => buildCell(c, rNum, val, centerCols.has(c) ? 4 : 3)).join('');
+          const cellsXml = row.cells.map((val, c) => {
+            const sId = CENTER_COLS.has(c) ? 4 : 3;
+            return buildCell(c, rNum, val, sId);
+          }).join('');
           rowsXml.push(`<row r="${rNum}">${cellsXml}</row>`);
         }
       });
@@ -974,7 +1167,17 @@
   <autoFilter ref="A1:N${totalRows}"/>
 </worksheet>`);
 
-      const blob = await zip.generateAsync({ type: 'blob' });
+      let blob;
+      try {
+        blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+      } catch (e) {
+        throw new Error(`Ошибка при сборке XLSX-архива: ${e.message || e}`);
+      }
+
+      if (!blob || blob.size === 0) {
+        throw new Error('Сформированный XLSX-файл оказался пустым.');
+      }
+
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -986,7 +1189,7 @@
     }
 
     /* =====================================================================
-     * МОДУЛЬ 6: ИНТЕРФЕЙС, DRAG & DROP СПИСКА ФАЙЛОВ И ПРЕДПРОСМОТР
+     * МОДУЛЬ 7: ИНТЕРФЕЙС, DRAG & DROP И ПРЕДПРОСМОТР
      * ===================================================================== */
     function renderFileList() {
       const list = $('fileList');
@@ -1003,12 +1206,13 @@
           <span class="file-index">${index + 1}</span>
           <div class="file-info">
             <div class="file-name">${escapeHtml(item.name)}</div>
-            <div class="file-meta">${(item.size / 1024).toFixed(1)} КБ</div>
+            <div class="file-meta">${(item.size / 1024).toFixed(1)} КБ → нумерация: <b>${index + 1}.1, ${index + 1}.2…</b></div>
           </div>
           <button class="btn-remove" title="Удалить файл" data-id="${item.id}">×</button>
         `;
 
         el.addEventListener('dragstart', (e) => {
+          if (state.isBusy) { e.preventDefault(); return; }
           state.dragIndex = index;
           el.classList.add('dragging');
           e.dataTransfer.effectAllowed = 'move';
@@ -1036,6 +1240,7 @@
 
         el.querySelector('.btn-remove').addEventListener('click', (ev) => {
           ev.stopPropagation();
+          if (state.isBusy) return;
           state.files = state.files.filter(f => f.id !== item.id);
           renderFileList();
         });
@@ -1043,15 +1248,20 @@
         list.appendChild(el);
       });
 
-      const hasFiles = state.files.length > 0;
-      $('btnBuild').disabled = !hasFiles;
-      $('btnMerge').disabled = !hasFiles;
-      $('btnClear').disabled = !hasFiles;
+      setBusy(state.isBusy);
     }
 
     function addFiles(fileList) {
+      const skipped = [];
       for (const file of fileList) {
-        if (!/\.(xlsx|xlsm|xls)$/i.test(file.name)) continue;
+        if (!/\.(xlsx|xlsm)$/i.test(file.name)) {
+          skipped.push(`«${file.name}» — неподдерживаемый формат (нужны .xlsx или .xlsm)`);
+          continue;
+        }
+        if (file.size > MAX_FILE_SIZE_BYTES) {
+          skipped.push(`«${file.name}» — превышает 50 МБ`);
+          continue;
+        }
         state.files.push({
           id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           file,
@@ -1060,7 +1270,11 @@
         });
       }
       renderFileList();
-      clearStatus();
+      if (skipped.length) {
+        showStatus('Не добавлены файлы:\n- ' + skipped.join('\n- '), 'warn');
+      } else {
+        clearStatus();
+      }
     }
 
     function renderPreview(rows, meta) {
@@ -1071,16 +1285,16 @@
       stats.innerHTML = `
         <span>Режим: <b>${escapeHtml(meta.mode)}</b></span>
         <span>Файлов: <b>${meta.filesCount}</b></span>
-        <span>Листов обработано: <b>${meta.sheetsCount}</b></span>
-        <span>Позиций в итоге: <b>${meta.itemsCount}</b></span>
+        <span>Листов: <b>${meta.sheetsCount}</b></span>
+        <span>Позиций: <b>${meta.itemsCount}</b></span>
+        <span>Исключено (0/пусто): <b>${meta.excludedCount}</b></span>
       `;
 
       const thead = `<thead><tr>${SPEC_HEADERS.map(h => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>`;
       const tbodyRows = rows.map(row => {
         const cls = row.type === 'object' ? 'row-object' : (row.type === 'section' ? 'row-section' : '');
-        const centerCols = new Set([0, 3, 4, 5, 6, 7, 10, 11, 12]);
         const tds = row.cells.map((c, idx) =>
-          `<td class="${centerCols.has(idx) && row.type === 'item' ? 'num' : ''}">${escapeHtml(c)}</td>`
+          `<td class="${CENTER_COLS.has(idx) && row.type === 'item' ? 'num' : ''}">${escapeHtml(c)}</td>`
         ).join('');
         return `<tr class="${cls}">${tds}</tr>`;
       }).join('');
@@ -1096,7 +1310,7 @@
     const dropzone = $('dropzone');
     const fileInput = $('fileInput');
 
-    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('click', () => { if (!state.isBusy) fileInput.click(); });
     fileInput.addEventListener('change', (e) => {
       addFiles(e.target.files);
       fileInput.value = '';
@@ -1104,13 +1318,13 @@
 
     dropzone.addEventListener('dragover', (e) => {
       e.preventDefault();
-      dropzone.classList.add('dragover');
+      if (!state.isBusy) dropzone.classList.add('dragover');
     });
     dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
     dropzone.addEventListener('drop', (e) => {
       e.preventDefault();
       dropzone.classList.remove('dragover');
-      if (e.dataTransfer.files && e.dataTransfer.files.length) {
+      if (!state.isBusy && e.dataTransfer.files && e.dataTransfer.files.length) {
         addFiles(e.dataTransfer.files);
       }
     });
@@ -1123,6 +1337,7 @@
     $('btnBuild').addEventListener('click', handleBuildSpecification);
     $('btnMerge').addEventListener('click', handleMergeSpecifications);
     $('btnClear').addEventListener('click', () => {
+      if (state.isBusy) return;
       state.files = [];
       state.lastRows = [];
       renderFileList();
